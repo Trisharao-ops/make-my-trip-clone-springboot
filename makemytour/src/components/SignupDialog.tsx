@@ -14,7 +14,7 @@ import { signup, login } from "../api";
 import { setUser } from "@/store";
 import { useDispatch } from "react-redux";
 const SignupDialog = ({trigger}:any) => {
-  const [isSignup, setIsSignup] = useState(true);
+  const [isSignup, setisSignup] = useState(true);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -23,31 +23,43 @@ const SignupDialog = ({trigger}:any) => {
   const [open, setopem] = useState(false);
   const dispatch = useDispatch();
   const handleAuth = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isSignup) {
-      try {
-        const signin = await signup(
-          firstName,
-          lastName,
-          email,
-          phoneNumber,
-          password
-        );
-        dispatch(setUser(signin));
-      } catch (error) {
-        console.log(error);
-      }
-    } else {
-      try {
-        const data = await login(email, password);
-        dispatch(setUser(data));
-        setopem(false);
-        clearform();
-      } catch (error) {
-        console.log(error);
-      }
+  e.preventDefault();
+
+  console.log("isSignup =", isSignup);
+
+  if (isSignup) {
+    console.log("Signup clicked");
+
+    try {
+      const signin = await signup(
+        firstName,
+        lastName,
+        email,
+        phoneNumber,
+        password
+      );
+
+      console.log("Signup Response:", signin);
+      dispatch(setUser(signin));
+    } catch (error) {
+      console.log("Signup Error:", error);
     }
-  };
+  } else {
+    console.log("Login clicked");
+
+    try {
+      const data = await login(email, password);
+
+      console.log("Login Response:", data);
+
+      dispatch(setUser(data));
+      setopem(false);
+      clearform();
+    } catch (error) {
+      console.log("Login Error:", error);
+    }
+  }
+};
   const clearform = () => {
     setFirstName("");
     setLastName("");
@@ -141,7 +153,7 @@ const SignupDialog = ({trigger}:any) => {
               <Button
                 variant="link"
                 className="p-0 text-blue-600"
-                onClick={() => setIsSignup(false)}
+                onClick={() => setisSignup(false)}
               >
                 Login
               </Button>
@@ -152,7 +164,7 @@ const SignupDialog = ({trigger}:any) => {
               <Button
                 variant="link"
                 className="p-0 text-blue-600"
-                onClick={() => setIsSignup(true)}
+                onClick={() => setisSignup(true)}
               >
                 Sign Up
               </Button>

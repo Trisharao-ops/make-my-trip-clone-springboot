@@ -14,12 +14,20 @@ public class UserServices{
 
     public Users login(String email ,String password){
         Users user = userRepository.findByEmail(email);
+
+        System.out.println("User found: " + (user != null));
+
+        if(user != null){
+            System.out.println("Stored password: " + user.getPassword());
+            System.out.println("Matches: " +
+                    passwordEncoder.matches(password,user.getPassword()));
+        }
+
         if(user != null && passwordEncoder.matches(password,user.getPassword())){
-            return  user;
+            return user;
         }
         return null;
     }
-
     public Users signup(Users user){
         if(userRepository.findByEmail(user.getEmail())!= null){
             throw new RuntimeException("Email is already registered");
