@@ -121,9 +121,16 @@ const BookFlightPage = () => {
   }, [id, user, travelDate]);
 
   const flight = flights[0];
-  const departureDateTime = new Date(
-    `${date}T${flight?.departureTime?.split("T")[1] || "00:00:00"}`
+  const baseDatePart =
+    (date as string) ||
+    (flight as any)?.date ||
+    new Date().toISOString().split("T")[0];
+
+  const rawDep = new Date(
+    `${baseDatePart}T${flight?.departureTime?.split("T")[1] || "00:00:00"}`
   );
+  const departureDateTime = isNaN(rawDep.getTime()) ? new Date() : rawDep;
+
   const travelDateStr: string =
     (date as string) ||
     (flight as any)?.date ||
@@ -268,9 +275,10 @@ const BookFlightPage = () => {
     })
     : "";
 
-  let arrivalDateTime = new Date(
-    `${date}T${flight?.arrivalTime?.split("T")[1] || "00:00:00"}`
+  const rawArr = new Date(
+    `${baseDatePart}T${flight?.arrivalTime?.split("T")[1] || "00:00:00"}`
   );
+  let arrivalDateTime = isNaN(rawArr.getTime()) ? new Date() : rawArr;
 
   if (arrivalDateTime <= departureDateTime) {
     arrivalDateTime.setDate(arrivalDateTime.getDate() + 1);
