@@ -1,6 +1,7 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+@import "https://cdn.jsdelivr.net/npm/pannellum@2.5.6/build/pannellum.css";
 
 :root {
   --background: #ffffff;

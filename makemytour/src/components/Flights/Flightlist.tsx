@@ -17,6 +17,7 @@ const FlightList = ({ onSelect }: any) => {
     const fetchflight = async () => {
       try {
         const data = await getflight();
+        console.log("All Flights From API:", data);
         setflight(data);
       } catch (error) {
         console.error(error);

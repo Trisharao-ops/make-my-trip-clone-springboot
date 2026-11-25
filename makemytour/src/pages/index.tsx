@@ -18,10 +18,11 @@ import {
   Umbrella,
   Users,
 } from "lucide-react";
+import { addBookingToUser } from "@/api";
 import { useRouter } from "next/router";
 import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-
+import RecommendationsSection from "@/components/RecommendationsSection";
 export default function Home() {
   const [bookingtype, setbookingtype] = useState("flights");
   const [from, setfrom] = useState("");
@@ -31,9 +32,12 @@ export default function Home() {
   const [searchresults, setsearchresult] = useState<any[]>([]);
   const [hotel, sethotel] = useState<any[]>([]);
   const [loading, setloading] = useState(true);
+  const [hasSearched, setHasSearched] = useState(false);
   const [flight, setflight] = useState<any[]>([]);
+
   const user = useSelector((state: any) => state.user.user);
   const router = useRouter();
+  const todayStr = new Date().toISOString().split("T")[0];
   const flightD = [
     { id: 1, from: "Delhi", to: "Mumbai", date: "2025-01-15", price: 5000 },
     { id: 2, from: "Mumbai", to: "Bengaluru", date: "2025-01-16", price: 4500 },
@@ -117,51 +121,114 @@ export default function Home() {
         "https://images.unsplash.com/photo-1593181629936-11c609b8db9b?auto=format&fit=crop&w=800",
     },
   ];
+useEffect(() => {
+  let isMounted = true;
 
-  useEffect(() => {
-    const fetchdata = async () => {
-      try {
-        const data = await gethotel();
-        sethotel(data);
-        const flightdata = await getflight();
-        setflight(flightdata);
-      } catch (error) {
-        console.error(error);
-      } finally {
+  const fetchdata = async () => {
+    try {
+      const hotelData = await gethotel();
+      const flightData = await getflight();
+
+      if (isMounted) {
+        // Ensure state is always an array
+        sethotel(Array.isArray(hotelData) ? hotelData : []);
+        setflight(Array.isArray(flightData) ? flightData : []);
+      }
+    } catch (error) {
+      console.error("Error fetching data:", error);
+      if (isMounted) {
+        sethotel([]);
+        setflight([]);
+      }
+    } finally {
+      if (isMounted) {
         setloading(false);
       }
-    };
+    }
+  };
 
-    fetchdata();
-  }, [user]);
+  fetchdata();
+
+  return () => {
+    isMounted = false; // Prevents state updates if the user navigates away mid-fetch
+  };
+}, [user]);
 
   const cityOptions = useMemo(() => {
-    const cities = new Set<string>();
-    flight.forEach((flight) => {
-      cities.add(flight.from);
-      cities.add(flight.to);
+  const cities = new Set<string>();
+
+  // Ensure flight is an array before calling forEach
+  if (Array.isArray(flight)) {
+    flight.forEach((f: any) => {
+      if (f?.from) cities.add(f.from);
+      if (f?.to) cities.add(f.to);
     });
-    hotel.forEach((hotel) => {
-      cities.add(hotel.location);
+  }
+
+  // Ensure hotel is an array before calling forEach
+  if (Array.isArray(hotel)) {
+    hotel.forEach((h: any) => {
+      if (h?.location) cities.add(h.location);
     });
-    return Array.from(cities).map((city) => ({ value: city, label: city }));
-  }, [flight, hotel]);
+  }
+
+  return Array.from(cities).map((city) => ({ value: city, label: city }));
+}, [flight, hotel]);
 
   if (loading) {
     return <Loader />;
   }
+  const formatSearchDate = (dateString: string) => {
+    return new Date(dateString).toISOString().split("T")[0];
+  };
   const handlesearch = () => {
+    setHasSearched(true);
+    const selectedDate = date && date.trim() !== ""
+      ? date
+      : new Date().toISOString().split("T")[0];
+
+    console.log("Selected Date:", selectedDate);
+
     if (bookingtype === "flights") {
-      const results = flight.filter(
-        (FLIGHT) =>
-          FLIGHT.from.toLowerCase() === from.toLowerCase() &&
-          FLIGHT.to.toLowerCase() === to.toLowerCase()
-      );
+      const results = flight
+        .filter(
+          (FLIGHT) =>
+            FLIGHT.from.toLowerCase() === from.toLowerCase() &&
+            FLIGHT.to.toLowerCase() === to.toLowerCase()
+        )
+        .map((FLIGHT) => {
+          const depTimeString = FLIGHT.departureTime?.includes("T")
+            ? FLIGHT.departureTime.split("T")[1]
+            : FLIGHT.departureTime || "00:00:00";
+
+          const arrTimeString = FLIGHT.arrivalTime?.includes("T")
+            ? FLIGHT.arrivalTime.split("T")[1]
+            : FLIGHT.arrivalTime || "00:00:00";
+
+          const departureDate = new Date(selectedDate);
+          const arrivalDate = new Date(selectedDate);
+
+          const depHour = parseInt(depTimeString.split(":")[0]) || 0;
+          const arrHour = parseInt(arrTimeString.split(":")[0]) || 0;
+
+          if (arrHour < depHour) {
+            arrivalDate.setDate(arrivalDate.getDate() + 1);
+          }
+
+          return {
+            ...FLIGHT,
+            departureTime: `${selectedDate}T${depTimeString}`,
+            arrivalTime: `${arrivalDate.toISOString().split("T")[0]}T${arrTimeString}`,
+          };
+        });
+
+      console.log("Results:", results);
       setsearchresult(results);
     } else if (bookingtype === "hotels") {
       const results = hotel.filter(
         (hotel) => hotel.location.toLowerCase() === to.toLowerCase()
       );
+
       setsearchresult(results);
     }
   };
@@ -176,13 +243,50 @@ export default function Home() {
     const date = new Date(dateString);
     return date.toLocaleString("en-US", options);
   };
-  const handlebooknow = (id: any) => {
-    if (bookingtype === "flights") {
-      router.push(`/book-flight/${id}`);
-    } else {
-      router.push(`/book-hotel/${id}`);
+
+ const handlebooknow = async (id: any) => {
+  const travelDateQuery = date && date.trim() !== "" ? date : todayStr;
+
+  // 1. Block past dates
+  if (travelDateQuery < todayStr) {
+    alert("You cannot select a past date for booking!");
+    return;
+  }
+
+  // 2. Fetch logged-in user details from localStorage
+  const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+  const userId = currentUser._id || currentUser.id;
+
+  if (userId) {
+    // 3. Build booking payload matching your Users.Booking model
+    const bookingPayload = {
+      type: bookingtype === "flights" ? "FLIGHT" : "HOTEL",
+      flightId: bookingtype === "flights" ? id : null,
+      hotelId: bookingtype === "hotels" ? id : null,
+      date: travelDateQuery,
+      status: "CONFIRMED",
+    };
+
+    try {
+      // 4. Save booking to user's MongoDB document
+      const updatedUser = await addBookingToUser(userId, bookingPayload);
+
+      // 5. Update local user state if successful
+      if (updatedUser) {
+        localStorage.setItem("user", JSON.stringify(updatedUser));
+      }
+    } catch (error) {
+      console.error("Failed to append booking to user profile:", error);
     }
-  };
+  }
+
+  // 6. Navigate to respective booking page
+  if (bookingtype === "flights") {
+    router.push(`/book-flight/${id}?date=${travelDateQuery}`);
+  } else {
+    router.push(`/book-hotel/${id}?date=${travelDateQuery}`);
+  }
+};
   return (
     <div
       className="min-h-screen bg-cover bg-center bg-no-repeat"
@@ -216,120 +320,148 @@ export default function Home() {
           </div>
         </nav>
 
+       <div className="bg-white rounded-xl shadow-lg mx-auto max-w-5xl p-6">
+  {/* Search Controls Grid */}
+  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+    {bookingtype === "flights" && (
+      <div className="col-span-1">
+        <SearchSelect
+          options={cityOptions}
+          placeholder="From"
+          value={from}
+          onChange={setfrom}
+          icon={<MapPin className="text-gray-400" />}
+          subtitle="Enter city or airport"
+        />
+      </div>
+    )}
+
+    <div className="col-span-1">
+      <SearchSelect
+        options={cityOptions}
+        placeholder={bookingtype === "flights" ? "To" : "City"}
+        value={to}
+        onChange={setto}
+        icon={<MapPin className="text-gray-400" />}
+        subtitle={
+          bookingtype === "flights"
+            ? "Enter city or airport"
+            : "Enter city"
+        }
+      />
+    </div>
+
+    <div className="col-span-1">
+      <SearchInput
+        icon={<Calendar className="text-gray-400" />}
+        placeholder="Date"
+        value={date}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+          setdate(e.target.value)
+        }
+        subtitle="Select a date"
+        type="date"
+        min={todayStr}
+      />
+    </div>
+
+    <div className="col-span-1">
+      <SearchInput
+        icon={<Users className="text-gray-400" />}
+        placeholder="Travelers"
+        value={travelers.toString()}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+          settravelers(parseInt(e.target.value) || 1)
+        }
+        subtitle="Number of travelers"
+        type="number"
+      />
+    </div>
+
+    <Button className="col-span-1 h-full" onClick={handlesearch}>
+      SEARCH
+    </Button>
+  </div>
+
+  {/* Search Results Block - Displays only after clicking SEARCH */}
+  {hasSearched && (
+    <div className="mt-6 border-t border-gray-100 pt-6">
+      <h2 className="text-xl font-semibold mb-4 text-gray-800">
+        Search Results
+      </h2>
+
+      {searchresults.length > 0 ? (
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          {searchresults.map((result) => (
+            <div
+              key={result.id || result._id}
+              className="bg-white rounded-lg shadow p-4 border border-gray-200"
+            >
+              {bookingtype === "flights" ? (
+                <>
+                  <p className="font-semibold text-lg text-gray-900">
+                    Flight Name: {result.flightName}
+                  </p>
+                  <h3 className="font-semibold text-lg text-gray-800">
+                    {result.from} to {result.to}
+                  </h3>
+                  <p className="text-gray-600 mt-1">
+                    Departure Time: {formatDate(result.departureTime)}
+                  </p>
+                  <p className="text-gray-600">
+                    Arrival Time: {formatDate(result.arrivalTime)}
+                  </p>
+                  <p className="text-lg font-bold text-blue-600 mt-2">
+                    ₹{result.price}
+                  </p>
+                  <Button
+                    className="w-full mt-4"
+                    onClick={() => handlebooknow(result.id || result._id)}
+                  >
+                    Book Now
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <h3 className="font-semibold text-lg text-gray-900">
+                    {result.hotelName}
+                  </h3>
+                  <p className="text-gray-600">City: {result.location}</p>
+                  <p className="text-lg font-bold text-blue-600 mt-2">
+                    ₹{result.pricePerNight} per night
+                  </p>
+                  <Button
+                    className="w-full mt-4"
+                    onClick={() => handlebooknow(result.id || result._id)}
+                  >
+                    Book Now
+                  </Button>
+                </>
+              )}
+            </div>
+          ))}
+        </div>
+      ) : (
+        <p className="text-gray-500 text-center py-4 font-medium">
+          No {bookingtype} available for the selected criteria.
+        </p>
+      )}
+    </div>
+  )}
+</div>
+        {/* Search Results Block */}
         <div className="bg-white rounded-xl shadow-lg mx-auto max-w-5xl p-6">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-            {bookingtype === "flights" && (
-              <div className="col-span-1">
-                <SearchSelect
-                  options={cityOptions}
-                  placeholder="From"
-                  value={from}
-                  onChange={setfrom}
-                  icon={<MapPin className="text-gray-400" />}
-                  subtitle="Enter city or airport"
-                />
-              </div>
-            )}
-
-            <div className="col-span-1">
-              <SearchSelect
-                options={cityOptions}
-                placeholder={bookingtype === "flights" ? "To" : "City"}
-                value={to}
-                onChange={setto}
-                icon={<MapPin className="text-gray-400" />}
-                subtitle={
-                  bookingtype === "flights"
-                    ? "Enter city or airport"
-                    : "Enter city"
-                }
-              />
-            </div>
-
-            <div className="col-span-1">
-              <SearchInput
-                icon={<Calendar className="text-gray-400" />}
-                placeholder="Date"
-                value={date}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  setdate(e.target.value)
-                }
-                subtitle="Select a date"
-                type="date"
-              />
-            </div>
-
-            <div className="col-span-1">
-              <SearchInput
-                icon={<Users className="text-gray-400" />}
-                placeholder="Travelers"
-                value={travelers.toString()}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                  settravelers(parseInt(e.target.value) || 1)
-                }
-                subtitle="Number of travelers"
-                type="number"
-              />
-            </div>
-
-            <Button className="col-span-1 h-full" onClick={handlesearch}>
-              SEARCH
-            </Button>
+            {/* ... search inputs ... */}
           </div>
+
           <div className="mt-6">
             <h2 className="text-xl font-semibold mb-4 text-white">
               Search Results
             </h2>
             {searchresults.length > 0 ? (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {searchresults.map((result) => (
-                  <div
-                    key={result.id}
-                    className="bg-white rounded-lg shadow p-4 border border-gray-200"
-                  >
-                    {bookingtype === "flights" ? (
-                      <>
-                        <p className="font-semibold text-lg">
-                          Flight Name: {result.flightName}
-                        </p>
-                        <h3 className="font-semibold text-lg">
-                          {result.from} to {result.to}
-                        </h3>
-                        <p className="text-gray-600">
-                          Departure Time: {formatDate(result.departureTime)}
-                        </p>
-                        <p className="text-gray-600">
-                          Arrival Time: {formatDate(result.arrivalTime)}
-                        </p>
-                        <p className="text-lg font-bold mt-2">
-                          ₹{result.price}
-                        </p>
-                        <Button
-                          className="w-full mt-4"
-                          onClick={() => handlebooknow(result.id)}
-                        >
-                          Book Now
-                        </Button>
-                      </>
-                    ) : (
-                      <>
-                        <h3 className="font-semibold text-lg">
-                          {result.hotelName}
-                        </h3>
-                        <p className="text-gray-600">City: {result.location}</p>
-                        <p className="text-lg font-bold mt-2">
-                          ₹{result.pricePerNight} per night
-                        </p>
-                        <Button
-                          className="w-full mt-4"
-                          onClick={() => handlebooknow(result.id)}
-                        >
-                          Book Now
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                ))}
+                {/* ... search result mapping ... */}
               </div>
             ) : (
               <p className="text-gray-600">
@@ -337,6 +469,30 @@ export default function Home() {
               </p>
             )}
           </div>
+        </div>
+
+        {/* 🌟 PERSONALIZED RECOMMENDATIONS ENGINE INTEGRATION 🌟 */}
+        {user && (
+          <div className="max-w-7xl mx-auto px-4 mt-8">
+            <RecommendationsSection userId={user?.id || user?._id} />
+          </div>
+        )}
+
+        <div className="max-w-7xl mx-auto px-4">
+          {/* Best Offers Section */}
+          <section className="my-16">
+            <h2 className="text-2xl font-bold mb-8 text-white">Best Offers</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
+              {offers.map((offer, index) => (
+                <OfferCard key={index} {...offer} />
+              ))}
+            </div>
+          </section>
+
+          {/* Handpicked Collections Section */}
+          <section className="my-16">
+             {/* ... collections mapping ... */}
+          </section>
         </div>
         <div className="max-w-7xl mx-auto px-4">
           {/* Offers Section */}
@@ -472,9 +628,8 @@ const WonderCard = ({ title, imageUrl }: any) => {
 function NavItem({ icon, text, active = false, onClick }: any) {
   return (
     <button
-      className={`flex flex-col items-center p-2 rounded-lg transition-colors ${
-        active ? "text-blue-500" : "text-gray-600 hover:text-blue-500"
-      }`}
+      className={`flex flex-col items-center p-2 rounded-lg transition-colors ${active ? "text-blue-500" : "text-gray-600 hover:text-blue-500"
+        }`}
       onClick={onClick}
     >
       {icon}
@@ -482,7 +637,6 @@ function NavItem({ icon, text, active = false, onClick }: any) {
     </button>
   );
 }
-
 function SearchInput({
   icon,
   placeholder,
@@ -490,6 +644,7 @@ function SearchInput({
   onChange,
   subtitle,
   type = "text",
+  min,
 }: any) {
   return (
     <div className="border rounded-lg p-3 hover:border-blue-500 cursor-pointer h-full">
@@ -501,6 +656,7 @@ function SearchInput({
             type={type}
             value={value}
             onChange={onChange}
+            min={min} 
             className="font-semibold w-full bg-transparent outline-none"
             placeholder={placeholder}
           />
